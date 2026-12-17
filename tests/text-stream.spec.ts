@@ -292,7 +292,7 @@ describe('streamText()', () => {
 
   it('logs no error for an agent function cancelled when the browser goes away', async () => {
     const api = createServer(() => {}); // Never answers.
-    api.listen(0);
+    api.listen(0, '127.0.0.1');
     await once(api, 'listening');
     SlowApiTools.url = `http://127.0.0.1:${(api.address() as { port: number }).port}/orders/42`;
     const errors = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
