@@ -19,7 +19,8 @@ export interface AiStreamResponseOptions extends AiUIMessageStreamOptions {
    * A comment line (`: keep-alive`) sent after this long without a chunk, while a tool runs or the model thinks, so
    * that proxies and load balancers do not close the connection as idle. `pipeUIMessageStreamToResponse()` sends
    * nothing before the first chunk, keep-alive included, so that a failure before it can still be retried, fall back
-   * to another model or reach the route's exception filters. Default `'15s'`; `false` for none.
+   * to another model or reach the route's exception filters. Default `'15s'`; `false` for none. Capped at about 24.8
+   * days, the longest timer Node supports.
    */
   keepAlive?: Duration | false;
 }

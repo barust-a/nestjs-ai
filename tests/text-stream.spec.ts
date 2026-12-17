@@ -317,6 +317,15 @@ describe('streamText()', () => {
     expect(chunks.filter((chunk) => (chunk as { type: string }).type === 'data-tool-progress')).toHaveLength(2);
   });
 
+  it('keeps a keep-alive longer than the longest Node timer quiet, instead of firing it at once', async () => {
+    const { moduleRef: ref, ai } = await createAi({ models: { default: new FakeModel([{ text: 'Hi', delay: 200 }]) } });
+    moduleRef = ref;
+
+    const body = await ai.streamText({ prompt: 'Hi' }).toUIMessageStreamResponse({ keepAlive: '30d' }).text();
+    expect(body).not.toContain('keep-alive');
+    expect(parseSse(body)).toContainEqual(expect.objectContaining({ type: 'text-delta', delta: 'Hi' }));
+  });
+
   it('throws mistakes in its options at once, before anything is sent', async () => {
     const model = new FakeModel([]);
     const { moduleRef: ref, ai } = await createAi({ models: { default: model } });
