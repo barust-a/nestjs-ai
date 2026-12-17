@@ -1,4 +1,4 @@
-import { HttpException } from '@nestjs/common';
+import { HttpException, IntrinsicException } from '@nestjs/common';
 import { AiToolError } from '../errors/ai.errors.js';
 
 /** What the model is told about an error that is not meant for it. */
@@ -38,4 +38,14 @@ export function isAbortError(error: unknown): boolean {
     error instanceof Error &&
     (error.name === 'AbortError' || (error as { code?: unknown }).code === 'ABORT_ERR')
   );
+}
+
+/** Why a cancelled stream aborts: an `AbortError` that Nest's exception handler doesn't log. */
+export class StreamCancelledError extends IntrinsicException {
+  override readonly name = 'AbortError';
+  readonly code = 'ABORT_ERR';
+
+  constructor() {
+    super('The stream was cancelled');
+  }
 }

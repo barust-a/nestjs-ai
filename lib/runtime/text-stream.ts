@@ -5,6 +5,7 @@ import type { Duration } from '@nestjs/resilience';
 import type { AiStep, AiTextResult } from '../interfaces/ai-result.interface.js';
 import type { AiUsage } from '../interfaces/ai-usage.interface.js';
 import { toMilliseconds } from '../utils/duration.util.js';
+import { StreamCancelledError } from '../utils/errors.util.js';
 
 /** What the browser is told about a failure. Default: `An error occurred.`, so that no server detail leaks. */
 export interface AiUIMessageStreamOptions {
@@ -206,7 +207,7 @@ export class AiTextStream {
 
   /** Aborts the call: the model call in flight and the tools running. */
   abort(reason?: unknown): void {
-    this.controller.abort(reason ?? new DOMException('The stream was cancelled', 'AbortError'));
+    this.controller.abort(reason ?? new StreamCancelledError());
   }
 
   private async send(platformResponse: unknown, create: () => Response): Promise<void> {

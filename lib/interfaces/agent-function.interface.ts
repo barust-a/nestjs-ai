@@ -41,7 +41,7 @@ export interface AgentFunctionContext<TRequest = any, TUser = any> {
   readonly user?: TUser;
   /** The scopes the caller holds (`caller.scopes`), which the function's own `scopes` require. */
   readonly scopes?: readonly string[];
-  /** Aborted when the call is: pass it on to `fetch()` and your database. */
+  /** Aborted when the call is: pass it on to `fetch()` and your database. A cancelled stream's abort isn't logged. */
   readonly signal: AbortSignal;
   /**
    * In a streamed answer, sends the browser the call's progress, as a transient `data-tool-progress` chunk; elsewhere,

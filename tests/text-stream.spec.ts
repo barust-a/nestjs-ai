@@ -5,7 +5,7 @@
 import { EventEmitter, once } from 'node:events';
 import { createServer, get, type ServerResponse } from 'node:http';
 import { writeWebResponse } from '../lib/http/node-response.util.js';
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import type { TestingModule } from '@nestjs/testing';
 import { createAnthropic } from '@ai-sdk/anthropic';
 import * as z from 'zod';
@@ -28,6 +28,20 @@ class StockTools {
     await ctx.reportProgress(1, 2, 'Aisle 1');
     await ctx.reportProgress(2, 2, 'Aisle 2');
     return { counted: 2 };
+  }
+}
+
+/** Calls a slow API with the signal, as the docs advise. */
+@Injectable()
+class SlowApiTools {
+  static url = '';
+  static calls = 0;
+
+  @AgentFunction({ description: 'Looks an order up in a slow API' })
+  async lookup(_input: unknown, ctx: AgentFunctionContext) {
+    SlowApiTools.calls += 1;
+    const answer = await fetch(SlowApiTools.url, { signal: ctx.signal });
+    return answer.json();
   }
 }
 
@@ -274,6 +288,33 @@ describe('streamText()', () => {
     const second = ai.streamText({ prompt: 'Another', abortSignal: controller.signal });
     controller.abort(new Error('the user left'));
     await expect(second.text).rejects.toThrow('the user left');
+  });
+
+  it('logs no error for an agent function cancelled when the browser goes away', async () => {
+    const api = createServer(() => {}); // Never answers.
+    api.listen(0);
+    await once(api, 'listening');
+    SlowApiTools.url = `http://127.0.0.1:${(api.address() as { port: number }).port}/orders/42`;
+    const errors = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    try {
+      const model = new FakeModel([{ toolCalls: [{ name: 'lookup' }] }, 'Found it.']);
+      const { moduleRef: ref, ai } = await createAi({ models: { default: model } }, { providers: [SlowApiTools] });
+      moduleRef = ref;
+      const answer = ai.streamText({ prompt: 'Where is my order?', tools: ['lookup'] });
+      const res = response();
+
+      const sending = answer.pipeUIMessageStreamToResponse(res);
+      await vi.waitFor(() => expect(SlowApiTools.calls).toBe(1));
+      res.emit('close');
+
+      await expect(sending).resolves.toBeUndefined();
+      await expect(answer.result).rejects.toMatchObject({ name: 'AbortError', message: 'The stream was cancelled' });
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      errors.mockRestore();
+      api.closeAllConnections();
+      api.close();
+    }
   });
 
   it("streams a tool's progress as transient data chunks, which useChat() hands to onData, not to the message", async () => {
