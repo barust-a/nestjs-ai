@@ -7,10 +7,11 @@ import { createServer, get, type ServerResponse } from 'node:http';
 import { writeWebResponse } from '../lib/http/node-response.util.js';
 import { Injectable } from '@nestjs/common';
 import type { TestingModule } from '@nestjs/testing';
+import { createAnthropic } from '@ai-sdk/anthropic';
 import * as z from 'zod';
 import { AgentFunction, AiConfigurationError, AiModelError, type AgentFunctionContext, type AiUsageEvent } from '../lib/index.js';
 import { FakeModel, providerError } from '../lib/testing/index.js';
-import { readUIMessageStream, type UIMessage } from 'ai';
+import { readUIMessageStream, type LanguageModel, type UIMessage } from 'ai';
 import * as aiSdk from 'ai';
 import { createAi } from './support/module.js';
 import { parseSse, typesOf } from './support/sse.js';
@@ -28,6 +29,52 @@ class StockTools {
     await ctx.reportProgress(2, 2, 'Aisle 2');
     return { counted: 2 };
   }
+}
+
+const sse = (...events: Array<{ type: string; [key: string]: unknown }>) =>
+  events.map((event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join('');
+
+/** What Anthropic streams before the first token of an answer, and the rest of it. */
+const MESSAGE_START = sse({ type: 'message_start', message: { id: 'msg', type: 'message', role: 'assistant', model: 'claude', content: [], usage: { input_tokens: 5, output_tokens: 1 } } });
+const TEXT_START = sse({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } });
+const REST = sse(
+  { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'second attempt' } },
+  { type: 'content_block_stop', index: 0 },
+  { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 5 } },
+  { type: 'message_stop' },
+);
+
+/**
+ * An Anthropic model whose requests are answered with `bodies`, in order. An `open` one stays open after its events;
+ * `later` is sent 300 ms after them.
+ */
+function anthropicStreaming(...bodies: Array<{ events: string; open?: boolean; later?: string }>) {
+  const fetch = vi.fn(async (_url: unknown, init?: RequestInit) => {
+    const { events, open, later } = bodies.shift()!;
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode(events));
+        if (open) {
+          init?.signal?.addEventListener('abort', () => controller.error(init.signal!.reason));
+        } else if (later) {
+          const timer = setTimeout(() => {
+            controller.enqueue(new TextEncoder().encode(later));
+            controller.close();
+          }, 300);
+          init?.signal?.addEventListener('abort', () => {
+            clearTimeout(timer);
+            controller.error(init.signal!.reason);
+          });
+        } else {
+          controller.close();
+        }
+      },
+    });
+    return new Response(body, { headers: { 'content-type': 'text/event-stream' } });
+  });
+  const anthropic = createAnthropic({ apiKey: 'test', fetch: fetch as typeof globalThis.fetch });
+  // The cast: with the oldest `ai`, the provider's types come from a later `@ai-sdk/provider`.
+  return { fetch, model: anthropic('claude') as unknown as LanguageModel };
 }
 
 async function collect(iterable: AsyncIterable<string>): Promise<string[]> {
@@ -121,6 +168,39 @@ describe('streamText()', () => {
     expect((await answer.steps)[0]!.attempts).toBe(2);
   });
 
+  it.each([
+    ['message_start', MESSAGE_START],
+    ['an empty text block', MESSAGE_START + TEXT_START],
+  ])('times out and retries an attempt that stalls after %s, before any content', async (_name, events) => {
+    const { fetch, model } = anthropicStreaming({ events, open: true }, { events: MESSAGE_START + TEXT_START + REST });
+    const { moduleRef: ref, ai } = await createAi({ models: { default: model }, defaults: { retry: { attempts: 2, backoff: { delay: 0 } } } });
+    moduleRef = ref;
+
+    const answer = ai.streamText({ prompt: 'Hi', timeout: 200 });
+    expect(await answer.text).toBe('second attempt');
+    expect(fetch).toHaveBeenCalledTimes(2);
+    // The consumer sees one answer: nothing of the attempt that stalled.
+    const types = typesOf(parseSse(await answer.toUIMessageStreamResponse().text()));
+    expect(types.filter((type) => type === 'start' || type === 'text-start' || type === 'reasoning-start')).toEqual(['start', 'text-start']);
+  });
+
+  it('does not time out a model that started to think, and does so silently', async () => {
+    const thinking = sse({ type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: '', signature: '' } });
+    const answered = sse(
+      { type: 'content_block_stop', index: 0 },
+      { type: 'content_block_start', index: 1, content_block: { type: 'text', text: '' } },
+      { type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text: 'thought through' } },
+      { type: 'content_block_stop', index: 1 },
+      { type: 'message_stop' },
+    );
+    const { fetch, model } = anthropicStreaming({ events: MESSAGE_START + thinking, later: answered });
+    const { moduleRef: ref, ai } = await createAi({ models: { default: model }, defaults: { retry: false } });
+    moduleRef = ref;
+
+    expect(await ai.streamText({ prompt: 'Hi', timeout: 200 }).text).toBe('thought through');
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
   // `ai` reports such an event as a StreamProviderError since 7.1; before that, it stays a plain object nothing retries.
   it.runIf('StreamProviderError' in aiSdk)('retries an error the stream reports before its first chunk, which the provider marks retryable', async () => {
     // Anthropic's `overloaded_error` event, sent after the response started: `ai` reports it as a StreamProviderError.
@@ -131,6 +211,16 @@ describe('streamText()', () => {
     const answer = ai.streamText({ prompt: 'Hi' });
     expect(await answer.text).toBe('second attempt');
     expect((await answer.steps)[0]!.attempts).toBe(2);
+  });
+
+  it.runIf('StreamProviderError' in aiSdk)('retries an error the stream reports after message_start, before any content', async () => {
+    const overloaded = sse({ type: 'error', error: { type: 'overloaded_error', message: 'Overloaded' } });
+    const { fetch, model } = anthropicStreaming({ events: MESSAGE_START + overloaded }, { events: MESSAGE_START + TEXT_START + REST });
+    const { moduleRef: ref, ai } = await createAi({ models: { default: model }, defaults: { retry: { attempts: 2, backoff: { delay: 0 } } } });
+    moduleRef = ref;
+
+    expect(await ai.streamText({ prompt: 'Hi' }).text).toBe('second attempt');
+    expect(fetch).toHaveBeenCalledTimes(2);
   });
 
   it('falls back to another model before the first chunk, and reports each model call', async () => {

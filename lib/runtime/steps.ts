@@ -122,8 +122,8 @@ function toOutputError(error: unknown, text: string): AiOutputError {
 
 /**
  * One model call with `streamText()`, its UI message chunks sent with `attempt.emit()` as they come. Until the first
- * chunk with content arrives the attempt can still fail and be retried: the chunks before it (`start`, `start-step`)
- * are held. The first one sent commits the attempt, and a failure after it is final. The step's `finish` chunk is
+ * chunk with content arrives the attempt can still fail and be retried: the chunks before it (`OPENING_CHUNKS`) are
+ * held. The first one sent commits the attempt, and a failure after it is final. The step's `finish` chunk is
  * held for the loop, which writes one when the last step ends.
  */
 export async function streamStep(
@@ -150,6 +150,12 @@ function release(plan: CallPlan, attempt: StepAttempt): void {
     plan.running = undefined;
   }
 }
+
+/**
+ * The chunks that open a stream and carry no content yet: Anthropic's `message_start` comes as a `custom` one. Not
+ * `reasoning-start`: the model is at work then, and may send nothing until it has finished thinking.
+ */
+const OPENING_CHUNKS = new Set<UIMessageChunk['type']>(['start', 'start-step', 'custom', 'text-start']);
 
 async function streamAttempt(
   plan: CallPlan,
@@ -200,7 +206,7 @@ async function streamAttempt(
         finish = value;
         continue;
       }
-      if (!opened && (value.type === 'start' || value.type === 'start-step')) {
+      if (!opened && OPENING_CHUNKS.has(value.type)) {
         held.push(value);
         continue;
       }
