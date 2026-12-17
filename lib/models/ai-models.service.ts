@@ -137,9 +137,9 @@ function assertPricing(pricing: AiModelPricing | undefined, where: string): void
   if (typeof pricing !== 'object' || pricing === null || Array.isArray(pricing)) {
     throw new AiConfigurationError(`${where} pricing must contain input and output prices.`);
   }
-  for (const field of ['input', 'output', 'cachedInput'] as const) {
+  for (const field of ['input', 'output', 'cachedInput', 'cacheWriteInput'] as const) {
     const value = pricing[field];
-    if (field === 'cachedInput' && value === undefined) {
+    if ((field === 'cachedInput' || field === 'cacheWriteInput') && value === undefined) {
       continue;
     }
     if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {

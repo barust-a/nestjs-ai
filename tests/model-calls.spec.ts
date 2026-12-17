@@ -584,7 +584,7 @@ describe('model calls', () => {
       const result = await ai.generateText({ prompt: 'Triage this', label: 'triage', onUsage: (event) => void callEvents.push(event) });
       // 600 uncached input tokens at 3, 400 cached at 0.3 and 200 output at 15, per million
       const cost = (600 * 3 + 400 * 0.3 + 200 * 15) / 1_000_000;
-      expect(result.usage).toEqual({ inputTokens: 1_000, outputTokens: 200, totalTokens: 1_200, cachedInputTokens: 400, reasoningTokens: 0 });
+      expect(result.usage).toEqual({ inputTokens: 1_000, outputTokens: 200, totalTokens: 1_200, cachedInputTokens: 400, cacheWriteInputTokens: 0, reasoningTokens: 0 });
       expect(result.cost).toBeCloseTo(cost, 12);
       expect(moduleEvents).toEqual([
         expect.objectContaining({

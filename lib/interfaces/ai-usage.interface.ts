@@ -8,6 +8,11 @@ export interface AiUsage {
   totalTokens: number;
   /** The part of `inputTokens` read from the provider's prompt cache. */
   cachedInputTokens: number;
+  /**
+   * The part of `inputTokens` written to the provider's prompt cache.
+   * Calls this module makes always report it; read it as 0 when absent.
+   */
+  cacheWriteInputTokens?: number;
   /** The part of `outputTokens` spent on reasoning. */
   reasoningTokens: number;
 }

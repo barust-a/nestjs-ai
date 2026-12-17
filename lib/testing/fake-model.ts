@@ -25,7 +25,9 @@ export interface FakeTurn {
   object?: unknown;
   toolCalls?: FakeToolCall[];
   /** Default: 10 input and 10 output tokens. */
-  usage?: Partial<Pick<AiUsage, 'inputTokens' | 'outputTokens' | 'cachedInputTokens' | 'reasoningTokens'>>;
+  usage?: Partial<
+    Pick<AiUsage, 'inputTokens' | 'outputTokens' | 'cachedInputTokens' | 'cacheWriteInputTokens' | 'reasoningTokens'>
+  >;
   /** Default `tool-calls` with tool calls, else `stop`. */
   finishReason?: FinishReason;
   /** Milliseconds before the model answers (a stream: before it opens). The call's abort cuts it short. */
@@ -237,9 +239,10 @@ function usageOf(turn: FakeTurn): GenerateResult['usage'] {
   const input = turn.usage?.inputTokens ?? 10;
   const output = turn.usage?.outputTokens ?? 10;
   const cached = turn.usage?.cachedInputTokens ?? 0;
+  const written = turn.usage?.cacheWriteInputTokens;
   const reasoning = turn.usage?.reasoningTokens ?? 0;
   return {
-    inputTokens: { total: input, noCache: input - cached, cacheRead: cached, cacheWrite: undefined },
+    inputTokens: { total: input, noCache: input - cached - (written ?? 0), cacheRead: cached, cacheWrite: written },
     outputTokens: { total: output, text: output - reasoning, reasoning },
   };
 }

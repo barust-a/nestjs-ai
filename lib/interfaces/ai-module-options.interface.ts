@@ -16,6 +16,8 @@ export interface AiModelPricing {
   output: number;
   /** Input tokens read from the prompt cache. Default: `input`. */
   cachedInput?: number;
+  /** Input tokens written to the prompt cache. Default: `input`. */
+  cacheWriteInput?: number;
 }
 
 /** Limits on one call, over every step it makes. */
